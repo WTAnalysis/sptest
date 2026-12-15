@@ -1,0 +1,20 @@
+[theme]
+base = "light"
+primaryColor = "#76153e"
+backgroundColor = "#f7f4f5"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#24161c"
+borderColor = "#d8cbd0"
+dataframeBorderColor = "#d8cbd0"
+dataframeHeaderBackgroundColor = "#f0e8eb"
+baseRadius = "8px"
+buttonRadius = "8px"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#76153e"
+secondaryBackgroundColor = "#5f1032"
+textColor = "#faac03"
+primaryColor = "#faac03"
+borderColor = "#9a4267"
