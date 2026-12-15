@@ -23,6 +23,28 @@ SET_PIECES = {
 st.html("""
 <style>
   .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] { background: #f7f4f5; }
+  /* Explicit colours, so the page stays readable in dark mode or without .streamlit/config.toml. */
+  :root, .stApp { color-scheme: light; }
+  [data-testid="stMain"] { color: #24161c; }
+  [data-testid="stMain"] :is(h1, h2, h3, label, [data-testid="stWidgetLabel"], [data-testid="stCaptionContainer"],
+    [data-testid="stAlertContainer"]) :is(p, span, div), [data-testid="stMain"] :is(h1, h2, h3) { color: #24161c; }
+  [data-testid="stMain"] [data-testid="stCaptionContainer"] { color: #24161c; opacity: 1; }
+  [data-testid="stMain"] [role="tab"], [data-testid="stMain"] [role="tab"] p { color: #24161c !important; opacity: 1; font-weight: 600; }
+  [data-testid="stMain"] [role="tab"]:hover p, [data-testid="stMain"] [role="tab"][aria-selected="true"],
+  [data-testid="stMain"] [role="tab"][aria-selected="true"] p { color: #76153e !important; }
+  [data-testid="stMain"] [data-testid="stSelectbox"] [role="group"], [data-testid="stMain"] [data-testid="stDateInputField"] {
+    background: #ffffff !important; border: 1px solid #d8cbd0 !important; }
+  [data-testid="stMain"] [data-testid="stSelectbox"] :is(input, svg), [data-testid="stMain"] [data-testid="stDateInputField"] * {
+    color: #24161c !important; }
+  [data-testid="stMain"] [data-testid="stButtonGroup"] button { background: #ffffff; border-color: #d8cbd0; }
+  [data-testid="stMain"] [data-testid="stButtonGroup"] button p { color: #24161c !important; }
+  [data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-checked="true"] { background: #76153e; border-color: #76153e; }
+  [data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-checked="true"] p { color: #faac03 !important; }
+  [data-testid="stMain"] [data-testid="stCheckbox"] label > span + div { background: #a8929b !important; }
+  [data-testid="stMain"] [data-testid="stCheckbox"] label:has(input:checked) > span + div { background: #76153e !important; }
+  [data-testid="stMain"] [data-testid="stCheckbox"] label > span + div > div { background: #ffffff !important; }
+  [data-testid="stMain"] [data-testid="stTooltipIcon"] :is(button, svg, svg *) { color: #24161c !important; stroke: #24161c !important; }
+  [data-testid="stHeader"] :is(button, span, svg) { color: #24161c !important; }
   [data-testid="stSidebar"] { background: #76153e; }
   [data-testid="stSidebar"] * { color: #faac03 !important; }
   [data-testid="stSidebar"] [data-testid="stCaptionContainer"] { opacity: 1; }
