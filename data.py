@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 COMPETITIONS = {
@@ -16,13 +17,14 @@ SITUATIONS = {  # value in the parquet's `situation` column -> set piece
     "FromCorner": "corner", "SetPiece": "freekick", "ThrowInSetPiece": "throwin",
     "FreeKick": "direct", "Penalty": "penalty",
 }
+MIN_THROW_X = 66.6  # only throw-ins in the final third are shown
 MAX_TAKER_GAP = 60  # seconds between a set piece and a shot credited to it
 
 COLUMNS = [
     "match_id", "date", "Home_Team", "Away_Team", "team_name", "opponent", "playerName",
     "typeId", "outcome", "timeMin", "timeSec", "x", "y", "end_x", "end_y", "corner", "freekick",
     "throwin", "situation", "shotblocked", "isBlocked", "shotType", "expectedGoals",
-    "expectedGoalsOnTarget", "onGoalShot",
+    "expectedGoalsOnTarget", "onGoalShot", "leftfoot", "rightfoot", "game_state_before",
 ]
 
 
@@ -48,32 +50,54 @@ def shot_outcome(shots: pd.DataFrame) -> np.ndarray:
     )
 
 
+def add_swing(corners: pd.DataFrame) -> pd.DataFrame:
+    """Add `swing` and `foot`. A foot on the opposite side to the corner swings the ball in.
+
+    Opta leaves the foot blank on many corners. Those use Opta's own inswinger or
+    outswinger tag (`opta_swing`), which also tells us the foot.
+    """
+    right = corners["side"].eq("Right")
+    foot = pd.Series(np.select([corners["rightfoot"].eq(1), corners["leftfoot"].eq(1)], ["Right", "Left"], ""),
+                     index=corners.index)
+    swing = pd.Series(np.where(foot.eq("Right") == right, "Outswinger", "Inswinger"), index=corners.index)
+    swing = swing.where(foot.ne(""), corners["opta_swing"].fillna(""))
+    from_tag = pd.Series(np.where(swing.eq("Outswinger") == right, "Right", "Left"), index=corners.index)
+    corners["swing"] = swing
+    corners["foot"] = foot.where(foot.ne("") | swing.eq(""), from_tag)
+    return corners
+
+
 def link_takers(shots: pd.DataFrame, deliveries: pd.DataFrame) -> pd.DataFrame:
     """Attach the most recent earlier delivery by the same team in the same match."""
     linked = pd.merge_asof(
         shots.sort_values("pos"),
-        deliveries[["pos", "match_id", "team_name", "playerName", "side", "clock"]]
-        .rename(columns={"playerName": "taker", "clock": "taken_at"}).sort_values("pos"),
+        deliveries[["pos", "match_id", "team_name", "playerName", "side", "swing", "foot", "x", "clock"]]
+        .rename(columns={"playerName": "taker", "clock": "taken_at", "x": "taken_x"}).sort_values("pos"),
         on="pos", by=["match_id", "team_name"], allow_exact_matches=False,
     )
     stale = ~(linked["clock"] - linked["taken_at"]).between(0, MAX_TAKER_GAP)
-    linked.loc[stale, ["taker", "side"]] = None
+    linked.loc[stale, ["taker", "side", "swing", "foot", "taken_x"]] = None
     return linked.drop(columns="taken_at")
 
 
 def build(code: str) -> dict:
-    df = pd.read_parquet(log_path(code), columns=COLUMNS)
+    # The prepared file has Opta's corner swing tags. A full season log does not, but also works.
+    path = log_path(code)
+    extra = [c for c in ["opta_swing"] if c in pq.read_schema(path).names]
+    df = pd.read_parquet(path, columns=COLUMNS + extra).reindex(columns=COLUMNS + ["opta_swing"])
     df["pos"] = np.arange(len(df))  # file order is event order within each match
     df["date"] = pd.to_datetime(df["date"], dayfirst=True)
     df["match_id"] = df["match_id"].astype(str)
     for column in ("team_name", "opponent", "playerName"):
         df[column] = df[column].astype(object).where(df[column].notna(), None)
+    df["swing"] = df["foot"] = ""  # filled in for corners
     df["clock"] = df["timeMin"] * 60 + df["timeSec"]
     df["match"] = df["Home_Team"] + " v " + df["Away_Team"] + " (" + df["date"].dt.strftime("%d %b %Y") + ")"
 
     passes = df[df["typeId"].eq("Pass")]
     corners = passes[passes["corner"].eq(1)].copy()
     corners["side"] = wide_side(corners["y"])
+    corners = add_swing(corners)
     throws = passes[passes["throwin"].eq(1)].copy()
     throws["side"] = wide_side(throws["y"])
     kicks = passes[passes["freekick"].eq(1)].copy()
@@ -81,6 +105,7 @@ def build(code: str) -> dict:
 
     shots = df[df["typeId"].isin(SHOT_TYPES) & df["situation"].isin(SITUATIONS)].copy()
     shots["kind"] = shots["situation"].map(SITUATIONS)
+    deliveries_only = ["swing", "foot"]  # these describe the delivery, so linking adds them
     shots["result"] = shot_outcome(shots)
     for column in ("expectedGoals", "expectedGoalsOnTarget"):
         shots[column] = pd.to_numeric(shots[column], errors="coerce").fillna(0)
@@ -91,14 +116,18 @@ def build(code: str) -> dict:
     # A rebound from a direct free kick is tagged SetPiece; its taker is whoever hit the free kick.
     free_kick_sources = pd.concat([kicks, own[own["kind"].eq("direct")]])
     sources = {"corner": corners, "freekick": free_kick_sources, "throwin": throws}
-    linked = [link_takers(shots[shots["kind"].eq(kind)], source) for kind, source in sources.items()]
+    linked = pd.concat([link_takers(shots[shots["kind"].eq(kind)].drop(columns=deliveries_only), source)
+                        for kind, source in sources.items()])
+    # Shots follow their throw-in: drop those from throws outside the final third.
+    linked = linked[~(linked["kind"].eq("throwin") & linked["taken_x"].lt(MIN_THROW_X))]
 
     return {
-        "events": {"corner": corners, "freekick": kicks[kicks["x"].gt(50)], "throwin": throws},
-        "shots": pd.concat([*linked, own], ignore_index=True).sort_values("pos"),
+        "events": {"corner": corners, "freekick": kicks[kicks["x"].gt(50)], "throwin": throws[throws["x"].ge(MIN_THROW_X)]},
+        "shots": pd.concat([linked, own], ignore_index=True).sort_values("pos"),
         "teams": sorted(df["team_name"].dropna().unique()),
         "start": df["date"].min().date(),
         "end": df["date"].max().date(),
+        "missing_free_kicks": int(passes.groupby("match_id")["freekick"].sum().eq(0).sum()),
     }
 
 

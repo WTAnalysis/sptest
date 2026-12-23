@@ -23,6 +23,10 @@ streamlit run app.py
 
 ## Notes
 
+- The data file is `data/SCO1_2627_PAR.parquet`.
+- An inswinger is taken with the foot opposite to the side of the corner. Some corners, mostly short, have no foot or
+  swing recorded.
+- Only throw-ins taken in the final third are shown.
 - Every pitch is shown from the attacking team's point of view.
 - A shot is credited to the most recent corner, free kick or throw-in by the same team in the same match. Shots more
   than 60 seconds after it are left out, because the taker is unknown.

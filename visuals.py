@@ -66,6 +66,19 @@ def _when(df: pd.DataFrame) -> pd.Series:
             + " | " + df["match"].map(escape))
 
 
+def _goal_difference(df: pd.DataFrame) -> pd.Series:
+    """Goal difference just before the action, from the point of view of the team taking it."""
+    value = pd.to_numeric(df["game_state_before"], errors="coerce")
+    return "<br>Goal Difference At Time: " + value.map(
+        lambda v: "Unknown" if pd.isna(v) else f"{int(v):+d}" if v else "0").astype(object)
+
+
+def _swing(df: pd.DataFrame, label: str = "") -> pd.Series:
+    """Hover line such as 'Inswinger (left foot)', blank where there is none."""
+    swing, foot = df["swing"].fillna("").astype(object), df["foot"].fillna("").astype(object)
+    return ("<br>" + label + swing + " (" + foot.str.lower() + " foot)").where(swing.ne(""), "")
+
+
 def comet_map(events: pd.DataFrame, title: str) -> go.Figure:
     fig = half_pitch(title)
     steps = 10
@@ -86,7 +99,8 @@ def comet_map(events: pd.DataFrame, title: str) -> go.Figure:
                 opacity=(0.10 + 0.90 * i / (steps - 1)) * fade, hoverinfo="skip", showlegend=False,
                 legendgroup=outcome,
             ))
-        text = "<b>" + group["playerName"].map(lambda n: escape(str(n))) + "</b><br>" + outcome + "<br>" + _when(group)
+        text = ("<b>" + group["playerName"].map(lambda n: escape(str(n))) + "</b><br>" + outcome
+                + _swing(group) + _goal_difference(group) + "<br>" + _when(group))
         fig.add_trace(go.Scatter(
             x=end[:, 0], y=end[:, 1], mode="markers", name=f"{outcome} ({len(group)})", legendgroup=outcome,
             marker={"color": colour, "size": 5, "opacity": max(fade, 0.4)},
@@ -134,7 +148,7 @@ def _shot_text(shots: pd.DataFrame, taker_label: str | None) -> pd.Series:
             + "<br>Outcome: " + shots["result"])
     if taker_label:
         text += f"<br>{taker_label}: " + shots["taker"].map(lambda n: escape(str(n)))
-    return text + "<br>" + _when(shots)
+    return text + _swing(shots, "Corner: ") + _goal_difference(shots) + "<br>" + _when(shots)
 
 
 def shot_map(shots: pd.DataFrame, title: str, taker_label: str | None, height: int = 600) -> go.Figure:

@@ -180,6 +180,8 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
     shots = shots[shots["kind"].eq(kind)]
     key = f"{prefix}_{kind}"
     col1, col2 = st.columns([1, 1])
+    if kind == "corner":
+        st.session_state.setdefault(f"{key}_swing", ALL)
     side = None
     if sides:
         st.session_state.setdefault(f"{key}_side", sides[0])
@@ -191,6 +193,10 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
     player = choose("Player (taker)", [ALL] + takers, f"{key}_player", col2 if sides else col1,
                     format_func=lambda p: "All players" if p == ALL else f"{p[0]} ({p[1]})" if show_team else p[0])
 
+    swing = ALL
+    if kind == "corner":
+        swing = st.segmented_control("Delivery", [ALL, "Inswinger", "Outswinger"], key=f"{key}_swing", required=True)
+
     unlinked = int(shots["side"].isna().sum())
     if side and side != ALL:
         shots = shots[shots["side"].eq(side)]
@@ -200,8 +206,15 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
         if events is not None:
             events = events[events["playerName"].eq(player[0]) & events["team_name"].eq(player[1])]
 
+    unknown = int(events["swing"].eq("").sum()) if kind == "corner" else 0
+    if swing != ALL:
+        shots = shots[shots["swing"].eq(swing)]
+        events = events[events["swing"].eq(swing)]
+
     place = {"Right": " from the right", "Left": " from the left", "Centre": " from the centre"}.get(side, "")
     title = f"{scope}{place}" + (f" - {player[0]}" if player != ALL else "")
+    if swing != ALL:
+        title += f" - {swing}s"
     summary_boxes(shots)
 
     if events is not None:
@@ -212,10 +225,10 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
             else:
                 chart(visuals.comet_map(events, f"{len(events):,} {heading} - {title}"), f"{key}_lines")
                 if kind == "throwin":
-                    hidden = int((events["x"].lt(50) & events["end_x"].lt(50)).sum())
-                    if hidden:
-                        st.caption(f"{hidden:,} of these throw-ins stay in the team's own half, so they are not visible "
-                                   "on the half pitch. They are included in the table and count as Other in the zones.")
+                    st.caption("Only throw-ins taken in the final third are included, along with the shots they led to.")
+                if unknown:
+                    st.caption(f"{unknown:,} corners in this selection have no foot or swing recorded by Opta, mostly short "
+                               "corners. They only appear when Delivery is set to All.")
                 success = st.toggle("Show success rate in each zone", key=f"{key}_success",
                                     help=f"Off: share of all {plural} ending in each zone. "
                                          f"On: percentage of the {plural} ending in that zone that were successful.")
@@ -258,6 +271,8 @@ if not data.log_path(code).exists():
     st.error(f"Data file not found: data/{data.log_path(code).name}")
     st.stop()
 season = load(code, data.log_path(code).stat().st_mtime)
+if season["missing_free_kicks"]:
+    st.warning(f"{season['missing_free_kicks']} matches in the data file have no free kicks marked, so the Free Kicks tab is incomplete.")
 
 with st.sidebar:
     st.caption(f"Matches from {season['start']:%d %b %Y} to {season['end']:%d %b %Y}")
