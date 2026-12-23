@@ -18,6 +18,7 @@ SITUATIONS = {  # value in the parquet's `situation` column -> set piece
     "FreeKick": "direct", "Penalty": "penalty",
 }
 MIN_THROW_X = 66.6  # only throw-ins in the final third are shown
+VERSION = 2  # app.py checks this, so files from different versions are not mixed
 MAX_TAKER_GAP = 60  # seconds between a set piece and a shot credited to it
 
 COLUMNS = [
@@ -71,26 +72,29 @@ def link_takers(shots: pd.DataFrame, deliveries: pd.DataFrame) -> pd.DataFrame:
     """Attach the most recent earlier delivery by the same team in the same match."""
     linked = pd.merge_asof(
         shots.sort_values("pos"),
-        deliveries[["pos", "match_id", "team_name", "playerName", "side", "swing", "foot", "x", "clock"]]
+        deliveries[["pos", "match_id", "team_name", "playerName", "side", "swing", "foot", "foot_source", "x", "clock"]]
         .rename(columns={"playerName": "taker", "clock": "taken_at", "x": "taken_x"}).sort_values("pos"),
         on="pos", by=["match_id", "team_name"], allow_exact_matches=False,
     )
     stale = ~(linked["clock"] - linked["taken_at"]).between(0, MAX_TAKER_GAP)
-    linked.loc[stale, ["taker", "side", "swing", "foot", "taken_x"]] = None
+    linked.loc[stale, ["taker", "side", "swing", "foot", "foot_source", "taken_x"]] = None
     return linked.drop(columns="taken_at")
 
 
 def build(code: str) -> dict:
-    # The prepared file has Opta's corner swing tags. A full season log does not, but also works.
+    # The prepared file has corner swing and free kick foot columns. A full season log does not, but still loads.
     path = log_path(code)
-    extra = [c for c in ["opta_swing"] if c in pq.read_schema(path).names]
-    df = pd.read_parquet(path, columns=COLUMNS + extra).reindex(columns=COLUMNS + ["opta_swing"])
+    prepared = ["opta_swing", "into_box", "fk_foot", "fk_foot_source"]
+    extra = [c for c in prepared if c in pq.read_schema(path).names]
+    df = pd.read_parquet(path, columns=COLUMNS + extra).reindex(columns=COLUMNS + prepared)
+    df["into_box"] = df["into_box"].eq(True)
+    df[["fk_foot", "fk_foot_source"]] = df[["fk_foot", "fk_foot_source"]].astype(object).fillna("")
     df["pos"] = np.arange(len(df))  # file order is event order within each match
     df["date"] = pd.to_datetime(df["date"], dayfirst=True)
     df["match_id"] = df["match_id"].astype(str)
     for column in ("team_name", "opponent", "playerName"):
         df[column] = df[column].astype(object).where(df[column].notna(), None)
-    df["swing"] = df["foot"] = ""  # filled in for corners
+    df["swing"] = df["foot"] = df["foot_source"] = ""  # filled in for corners and free kicks
     df["clock"] = df["timeMin"] * 60 + df["timeSec"]
     df["match"] = df["Home_Team"] + " v " + df["Away_Team"] + " (" + df["date"].dt.strftime("%d %b %Y") + ")"
 
@@ -102,10 +106,11 @@ def build(code: str) -> dict:
     throws["side"] = wide_side(throws["y"])
     kicks = passes[passes["freekick"].eq(1)].copy()
     kicks["side"] = third_side(kicks["y"])
+    kicks["foot"], kicks["foot_source"] = kicks["fk_foot"], kicks["fk_foot_source"]
 
     shots = df[df["typeId"].isin(SHOT_TYPES) & df["situation"].isin(SITUATIONS)].copy()
     shots["kind"] = shots["situation"].map(SITUATIONS)
-    deliveries_only = ["swing", "foot"]  # these describe the delivery, so linking adds them
+    deliveries_only = ["swing", "foot", "foot_source"]  # these describe the delivery, so linking adds them
     shots["result"] = shot_outcome(shots)
     for column in ("expectedGoals", "expectedGoalsOnTarget"):
         shots[column] = pd.to_numeric(shots[column], errors="coerce").fillna(0)
@@ -127,6 +132,7 @@ def build(code: str) -> dict:
         "teams": sorted(df["team_name"].dropna().unique()),
         "start": df["date"].min().date(),
         "end": df["date"].max().date(),
+        "has_free_kick_foot": "fk_foot" in extra,
         "missing_free_kicks": int(passes.groupby("match_id")["freekick"].sum().eq(0).sum()),
     }
 

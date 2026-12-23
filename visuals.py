@@ -74,9 +74,11 @@ def _goal_difference(df: pd.DataFrame) -> pd.Series:
 
 
 def _swing(df: pd.DataFrame, label: str = "") -> pd.Series:
-    """Hover line such as 'Inswinger (left foot)', blank where there is none."""
-    swing, foot = df["swing"].fillna("").astype(object), df["foot"].fillna("").astype(object)
-    return ("<br>" + label + swing + " (" + foot.str.lower() + " foot)").where(swing.ne(""), "")
+    """Hover line such as 'Inswinger (left foot)' or 'Left foot (recorded by Opta)', blank where there is none."""
+    swing, foot, source = (df[c].fillna("").astype(object) for c in ("swing", "foot", "foot_source"))
+    corner = ("<br>" + label + swing + " (" + foot.str.lower() + " foot)").where(swing.ne(""), "")
+    basis = source.map({"Opta": "recorded by Opta", "Usual foot": "player's usual foot"}).fillna("").astype(object)
+    return corner + ("<br>" + foot + " foot delivery (" + basis + ")").where(source.ne(""), "")
 
 
 def comet_map(events: pd.DataFrame, title: str) -> go.Figure:

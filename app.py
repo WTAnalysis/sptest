@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
@@ -38,7 +40,7 @@ st.html("""
     color: #24161c !important; }
   [data-testid="stMain"] [data-testid="stButtonGroup"] button { background: #ffffff; border-color: #d8cbd0; }
   [data-testid="stMain"] [data-testid="stButtonGroup"] button p { color: #24161c !important; }
-  [data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-checked="true"] { background: #76153e; border-color: #76153e; }
+  [data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-checked="true"] { background: #76153e !important; border-color: #76153e; }
   [data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-checked="true"] p { color: #faac03 !important; }
   [data-testid="stMain"] [data-testid="stCheckbox"] label > span + div { background: #a8929b !important; }
   [data-testid="stMain"] [data-testid="stCheckbox"] label:has(input:checked) > span + div { background: #76153e !important; }
@@ -61,6 +63,10 @@ st.html("""
   [data-testid="stDataFrame"] { border: 1px solid #d8cbd0; border-radius: 8px; }
 </style>
 """)
+
+if getattr(data, "VERSION", 1) != 2:
+    st.error("The dashboard files are from different versions. Upload app.py, data.py and visuals.py together, then reboot the app.")
+    st.stop()
 
 # Only the open tab is rendered, and Streamlit forgets widgets that are not rendered.
 # Re-assigning each filter keeps selections when moving between tabs.
@@ -182,6 +188,8 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
     col1, col2 = st.columns([1, 1])
     if kind == "corner":
         st.session_state.setdefault(f"{key}_swing", ALL)
+    if kind == "freekick":
+        st.session_state.setdefault(f"{key}_foot", ALL)
     side = None
     if sides:
         st.session_state.setdefault(f"{key}_side", sides[0])
@@ -197,6 +205,16 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
     if kind == "corner":
         swing = st.segmented_control("Delivery", [ALL, "Inswinger", "Outswinger"], key=f"{key}_swing", required=True)
 
+    foot = ALL
+    if kind == "freekick":
+        foot = st.segmented_control("Foot (deliveries into the box only)", [ALL, "Left Foot", "Right Foot"],
+                                    key=f"{key}_foot", required=True)
+        if foot == ALL:
+            st.caption("Left Foot and Right Foot only include deliveries into the box. All also includes short free kicks.")
+        else:
+            st.info(f"**{foot}: deliveries into the box only.** Short free kicks are not included. A delivery counts if it is "
+                    "a cross, or travels at least 15 metres and ends in the penalty area.")
+
     unlinked = int(shots["side"].isna().sum())
     if side and side != ALL:
         shots = shots[shots["side"].eq(side)]
@@ -211,10 +229,17 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
         shots = shots[shots["swing"].eq(swing)]
         events = events[events["swing"].eq(swing)]
 
+    box = events[events["into_box"]] if kind == "freekick" else None
+    if foot != ALL:
+        shots = shots[shots["foot"].eq(foot.split()[0])]
+        events = box[box["foot"].eq(foot.split()[0])]
+
     place = {"Right": " from the right", "Left": " from the left", "Centre": " from the centre"}.get(side, "")
     title = f"{scope}{place}" + (f" - {player[0]}" if player != ALL else "")
     if swing != ALL:
         title += f" - {swing}s"
+    if foot != ALL:
+        title += f" - {foot}, into the box"
     summary_boxes(shots)
 
     if events is not None:
@@ -229,6 +254,11 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
                 if unknown:
                     st.caption(f"{unknown:,} corners in this selection have no foot or swing recorded by Opta, mostly short "
                                "corners. They only appear when Delivery is set to All.")
+                if kind == "freekick":
+                    source = box["foot_source"].value_counts()
+                    st.caption(f"{len(box):,} free kicks in this selection were played into the box, before any foot filter. "
+                               f"The foot was recorded by Opta for {source.get('Opta', 0):,}, taken from the player's usual "
+                               f"foot for {source.get('Usual foot', 0):,}, and unknown for {source.get('', 0):,}.")
                 success = st.toggle("Show success rate in each zone", key=f"{key}_success",
                                     help=f"Off: share of all {plural} ending in each zone. "
                                          f"On: percentage of the {plural} ending in that zone that were successful.")
@@ -246,7 +276,7 @@ def set_piece_view(kind: str, events: pd.DataFrame | None, shots: pd.DataFrame, 
     else:
         shot_visuals(shots, title, taker_label, key)
     if unlinked and kind in ("corner", "freekick", "throwin"):
-        st.caption(f"{unlinked} shot{'s' if unlinked > 1 else ''} in this selection had no {taker_label.split()[0].lower()} "
+        st.caption(f"{unlinked} shot{'s' if unlinked > 1 else ''} in this selection had no {taker_label.removesuffix(' taker').lower()} "
                    f"by the same team in the previous {data.MAX_TAKER_GAP} seconds, so the side and taker are unknown "
                    "and not counted here.")
 
@@ -270,8 +300,11 @@ code = data.COMPETITIONS[competition]
 if not data.log_path(code).exists():
     st.error(f"Data file not found: data/{data.log_path(code).name}")
     st.stop()
-season = load(code, data.log_path(code).stat().st_mtime)
-if season["missing_free_kicks"]:
+# Include data.py in the key so a code update never reuses an older cached result.
+season = load(code, max(data.log_path(code).stat().st_mtime, Path(data.__file__).stat().st_mtime))
+if not season.get("has_free_kick_foot"):
+    st.warning("The data file has no foot data for free kicks, so the Left Foot and Right Foot filters are empty.")
+if season.get("missing_free_kicks"):
     st.warning(f"{season['missing_free_kicks']} matches in the data file have no free kicks marked, so the Free Kicks tab is incomplete.")
 
 with st.sidebar:
